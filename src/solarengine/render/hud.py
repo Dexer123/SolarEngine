@@ -1,0 +1,93 @@
+from datetime import timedelta
+from ursina import Text, Vec2, window, color
+from solarengine.physics import constants as c
+
+# ---------- чистые функции (без Ursina, проверяются print'ом) ----------
+def format_rate(sim_seconds_per_second: float) -> str:
+    """Скорость времени в читаемом виде: '10 сут/с', '2.5 лет/с'."""
+    units = [
+        ("лет", c.YEAR),
+        ("сут", c.DAY),
+        ("ч", c.HOUR),
+        ("мин", 60),
+        ("с", 1)
+    ]
+    x = abs(sim_seconds_per_second)
+    sign = '-' if sim_seconds_per_second < 0 else ''
+    for name, seconds in units:
+        if x >= seconds:
+            return f"{sign}{x / seconds:.1f} {name}/с"
+    return f"{sim_seconds_per_second:.1f} с/с"
+
+def format_distance(meters: float) -> str:
+    """'12 345 км' вблизи, '5.20 а.е.' далеко."""
+    if meters >= 0.01 * c.AU:
+        return f"{meters / c.AU:.2f} а.е."
+    else:
+        return f"{meters / 1000:,.0f}".replace(",", " ") + " км"
+
+def format_date(start_datetime, sim_t: float) -> str:
+    return (start_datetime + timedelta(seconds=sim_t)).strftime('%Y-%m-%d %H:%M TDB')
+
+# ---------- HUD ----------
+class Hud:
+    def __init__(self, start_datetime, jd0):
+        self.start_datetime = start_datetime
+        self.jd0 = jd0
+        self.text = Text(text="", position = window.top_left + Vec2(0.02, -0.02), origin=(-0.5, 0.5), color=color.white)
+        self.smooth_rate = 0.0
+        self.update_interval = 0.1  # seconds
+        self.timer = 0.0
+        self.prev_sim_time = None
+
+    def update(self, sim, time_rate, paused, steps, real_dt, body_info):
+        if real_dt == 0:
+            return
+        sim_time = sim.t + sim.accumulator
+        rate_now = (sim_time - self.prev_sim_time) / real_dt if self.prev_sim_time is not None else 0
+        self.prev_sim_time = sim_time
+
+        a = 0.8  # сглаживание
+        
+        self.smooth_rate = a * self.smooth_rate + (1 - a) * rate_now
+        if paused:
+            steps = 0
+        
+        self.timer += real_dt
+        if self.timer < self.update_interval:
+            return
+        self.timer = 0.0
+        
+        date_str = format_date(self.start_datetime, sim.t)
+        jd_str = f"JD: {self.jd0 + sim.t / 86400:.5f}"
+        rate_str = format_rate(time_rate)
+        real_rate_str = format_rate(self.smooth_rate)
+        steps_str = f"Steps: {steps}"
+        
+        body_name_prefix = "Цель: " if body_info.get('following') else "Ближайшее: "
+        body_name = body_info.get('name', 'Неизвестно')
+        body_dist = body_info.get('dist_surface')
+        body_disk = body_info.get('disk_px')
+        body_far = body_info.get('far')
+        body_near = body_info.get('near')
+
+        dist_text = format_distance(body_dist) if body_dist > 0 else 'камера внутри'
+        disk_text = f"{body_disk:.1f}px" if isinstance(body_disk, (int, float)) else 'н/д'
+
+        body_str = f"{body_name_prefix}{body_name}\nРасстояние до поверхности: {dist_text}\nДиаметр на экране: {disk_text}\nКлип-плоскость: near={format_distance(body_near)}, far={format_distance(body_far)}"
+        status_str = "ПАУЗА" if paused else "ОТСТАЁМ" if sim.lagging else "OK"
+        status_color = color.gray if paused else color.yellow if sim.lagging else color.white
+        
+        lines = [
+            date_str,
+            jd_str,
+            f"Заказанная скорость: {rate_str}",
+            f"Реальная скорость: {real_rate_str}",
+            steps_str,
+            f"Статус: {status_str}",
+            body_str
+        ]
+        
+        self.text.text = '\n'.join(lines)
+        self.text.color = status_color
+        
