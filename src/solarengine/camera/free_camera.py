@@ -4,7 +4,7 @@ from ursina import camera, clamp, mouse, held_keys
 from solarengine.render.bodies import to_ursina, ursina_to_phys, nearest_body
 
 MIN_D = 1e3  # м, минимальное расстояние до поверхности ближайшего тела, для расчета скорости движения камеры
-FREE, FLYING, ORBIT = "free", "flying", "orbit"
+FREE, FLYING, ORBIT, TOP = "free", "flying", "orbit", "top"
 
 class FreeCamera:
     def __init__(self, start_pos):
@@ -18,11 +18,14 @@ class FreeCamera:
         self.radius = None
         self.fly_time = 2.0 # время полета к цели, с
         self.last_draw = None
+        self.pan_locked = False
+        self.top_center = None
+        self.last_target = None
         camera.position = (0, 0, 0)
 
-    def update(self, dt, draw, names):
+    def update(self, dt, draw, names, radius):
         self.last_draw = draw
-        d_surface = nearest_body(names, draw, self.pos)[1]
+        d_surface = nearest_body(names, draw, radius, self.pos)[1]
         if self.mode == FREE:
             self._rotate_by_mouse()
             self._update_free(dt, d_surface)
@@ -31,6 +34,8 @@ class FreeCamera:
             self._update_orbit(draw)
         elif self.mode == FLYING:
             self._update_flying(dt, draw)
+        elif self.mode == TOP:
+            self._update_top(dt, draw)
             
     def _rotate_by_mouse(self):
         if held_keys['right mouse']:
@@ -41,7 +46,7 @@ class FreeCamera:
         
     def _update_free(self, dt, d_surface):
         direction = np.zeros(3)
-        boost = 10 if held_keys['shift'] else 1
+        boost = 5 if held_keys['shift'] else 1
         
         if held_keys['w']:
             direction += ursina_to_phys(camera.forward)
@@ -90,6 +95,44 @@ class FreeCamera:
         dist = np.linalg.norm(self.offset)
         self.offset = -ursina_to_phys(camera.forward) * dist
         self.pos = draw[self.target] + self.offset
+        
+        
+    def enter_top(self, center, draw, radius_center):
+        self.last_mode = self.mode
+        self.last_target = self.target
+        self.last_offset = self.offset.copy()
+        self.last_rotation = camera.rotation
+        self.last_pos_rel = self.pos - draw[center]
+        
+        self.top_center = center
+        self.top_pan = np.zeros(3)
+        self.top_h = max(np.linalg.norm(self.last_pos_rel), 3 * radius_center)
+        self.top_radius = radius_center
+
+        self.mode = TOP
+        
+    def exit_top(self, draw):
+        self.mode = self.last_mode
+        self.target = self.last_target
+        self.offset = self.last_offset
+        camera.rotation = self.last_rotation
+        self.pos = draw[self.top_center] + self.last_pos_rel
+        self.vel = np.zeros(3)
+
+    def _update_top(self, dt, draw):
+        camera.rotation = (90, 0, 0)
+        direction = np.zeros(3)
+        if held_keys['w'] and not self.pan_locked:
+            direction += ursina_to_phys(camera.up)
+        if held_keys['s'] and not self.pan_locked:
+            direction -= ursina_to_phys(camera.up)
+        if held_keys['a'] and not self.pan_locked:
+            direction -= ursina_to_phys(camera.right)
+        if held_keys['d'] and not self.pan_locked:
+            direction += ursina_to_phys(camera.right)
+        direction = direction / np.linalg.norm(direction) if np.linalg.norm(direction) > 0 else direction
+        self.top_pan += direction * self.k * self.top_h * dt
+        self.pos = draw[self.top_center] + self.top_pan + np.array([0, 0, self.top_h])
 
     # ---------- команды ----------
     def fly_to(self, i, radius):
@@ -119,6 +162,7 @@ class FreeCamera:
         n = n / np.linalg.norm(n)
         phi = t * theta
         return np.cross(n, a) * np.sin(phi) + a * np.cos(phi)
+    
     def release(self):
         self.mode = FREE
         self.target = None
@@ -132,6 +176,9 @@ class FreeCamera:
             self.offset *= 1/1.1 if up else 1.1
             dist = max(np.linalg.norm(self.offset), self.radius * 1.01)
             self.offset = self.offset / np.linalg.norm(self.offset) * dist
+        elif self.mode == TOP:
+            self.top_h *= 1/1.1 if up else 1.1
+            self.top_h = max(self.top_h, self.top_radius * 2)
 
     def look_at_target(self, rel_ursina):
         camera.lookAt(to_ursina(rel_ursina))

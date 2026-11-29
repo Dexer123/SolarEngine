@@ -2,7 +2,7 @@ import numpy as np
 from ursina import Entity, Vec3
 from panda3d.core import Mat3, Quat
 from solarengine.data.bodies import RADIUS
-from solarengine.data.rotation import body_frame
+from solarengine.data.rotation import ROT, body_frame
 from solarengine.render.ring_mesh import make_ring
 from solarengine.render.sphere_mesh import make_uv_sphere
 from solarengine.render.ring_shader import ring_shader
@@ -10,14 +10,14 @@ from solarengine.render.sun_lit_shader import sun_lit_shader
 
 TEXTURES = {
     # имя тела -> файл в assets/ (для тех, у кого текстуры нет, - пока color)
-    "Sun": "8k_sun.jpg",
-    "Earth": "8k_earth_daymap.jpg",
-    "Moon": "8k_moon.jpg", # сейчас не используется
-    "Mars": "8k_mars.jpg",
-    "Jupiter": "8k_jupiter.jpg",
-    "Saturn": "8k_saturn.jpg",
-    "Venus": "8k_venus_surface.jpg",
-    "Mercury": "8k_mercury.jpg",
+    "Sun": "2k_sun.jpg",
+    "Earth": "2k_earth_daymap.jpg",
+    "Moon": "2k_moon.jpg", # сейчас не используется
+    "Mars": "2k_mars.jpg",
+    "Jupiter": "2k_jupiter.jpg",
+    "Saturn": "2k_saturn.jpg",
+    "Venus": "2k_venus_surface.jpg",
+    "Mercury": "2k_mercury.jpg",
     "Uranus": "2k_uranus.jpg",
     "Neptune": "2k_neptune.jpg",
     "Pluto": "1k_pluto.jpg" # https://astrogeology.usgs.gov/search/map/pluto_new_horizons_lorri_mvic_global_mosaic_300m + заливка цветом
@@ -45,15 +45,24 @@ def frame_to_quat(F) -> Quat:
     q.setFromMatrix(m)
     return q
 
+def create_entity(name, radius, texture, emissive=False):
+    """Создает Entity для тела с заданным радиусом (м), текстурой и флагом emissive."""
+    scale = radius * 2  # диаметр в условных единицах
+    entity = Entity(model=make_uv_sphere(), scale=scale, texture=texture)
+    if not emissive:
+        entity.shader = sun_lit_shader
+        entity.set_shader_input('ambient', 0.03)
+    if emissive:
+        entity.set_shader_input('emissive', 1.0)
+    return entity
+
 def create_entities(names):
     entities = {}
     for name in names:
-        scale = RADIUS[name] * 2  # диаметр в условных единицах
-        texture = TEXTURES[name]
-        entity = Entity(model=make_uv_sphere(), scale=scale, texture=texture)
-        if name != "Sun":
-            entity.shader = sun_lit_shader
-            entity.set_shader_input('ambient', 0.03)
+        radius = RADIUS[name]
+        texture = TEXTURES.get(name, None)
+        emissive = name == "Sun"
+        entity = create_entity(name, radius, texture, emissive)
         entities[name] = entity
         
     saturn = entities["Saturn"]
@@ -64,11 +73,10 @@ def create_entities(names):
     entities["SaturnRing"] = saturn_ring
     return entities
 
-def nearest_body(names, pos, cam_pos) -> tuple[int, float]:
+def nearest_body(names, pos, radii, cam_pos) -> tuple[int, float]:
     """Расстояние от камеры до поверхности ближайшего тела, м."""
     rel = pos - cam_pos
     dist = np.linalg.norm(rel, axis=1)
-    radii = np.array([RADIUS[name] for name in names])
     i = np.argmin(dist - radii)
     return i, (dist - radii)[i]
 
@@ -88,13 +96,13 @@ def compress(rel, D, k):
     rel_c = rel * s[:, np.newaxis]
     return rel_c, s
 
-def update_entities(entities, names, pos, cam_pos, D, k, unit):
+def update_entities(entities, names, pos, radius, cam_pos, D, k, unit):
     rel = pos - cam_pos
     rel_c, s = compress(rel, D, k)
     i_sun = names.index("Sun")
     for i, name in enumerate(names):
         entities[name].position = to_ursina(rel_c[i]/ unit) 
-        entities[name].scale = 2 * RADIUS[name] * s[i] / unit
+        entities[name].scale = 2 * radius[i] * s[i] / unit
         if i == i_sun:
             continue
         v = pos[i_sun] - pos[i]
@@ -104,4 +112,6 @@ def update_entities(entities, names, pos, cam_pos, D, k, unit):
 
 def update_rotation(entities, names, jd):
     for name in names:
+        if name not in ROT:
+            continue
         entities[name].setQuat(frame_to_quat(body_frame(name, jd)))

@@ -58,8 +58,8 @@ class Hud:
             return
         self.timer = 0.0
         
-        date_str = format_date(self.start_datetime, sim.t)
-        jd_str = f"JD: {self.jd0 + sim.t / 86400:.5f}"
+        date_str = format_date(self.start_datetime, sim.draw_time())
+        jd_str = f"JD: {self.jd0 + sim.draw_time() / 86400:.5f}"
         rate_str = format_rate(time_rate)
         real_rate_str = format_rate(self.smooth_rate)
         steps_str = f"Steps: {steps}"
@@ -70,11 +70,19 @@ class Hud:
         body_disk = body_info.get('disk_px')
         body_far = body_info.get('far')
         body_near = body_info.get('near')
+        body_preset = body_info.get('preset')
+        body_preset_speed = body_info.get('preset_speed')
+        body_aim_info = body_info.get('aim')
+        body_merge_info = body_info.get('merge')
 
         dist_text = format_distance(body_dist) if body_dist > 0 else 'камера внутри'
         disk_text = f"{body_disk:.1f}px" if isinstance(body_disk, (int, float)) else 'н/д'
 
-        body_str = f"{body_name_prefix}{body_name}\nРасстояние до поверхности: {dist_text}\nДиаметр на экране: {disk_text}\nКлип-плоскость: near={format_distance(body_near)}, far={format_distance(body_far)}"
+        body_str = f"{body_name_prefix}{body_name}\nРасстояние до поверхности: {dist_text}\nДиаметр на экране: {disk_text}\nКлип-плоскость: near={format_distance(body_near)}, far={format_distance(body_far)}\nПредустановка: {body_preset}, Скорость: {format_distance(body_preset_speed)}/с"
+        if body_aim_info is not None:
+            body_str += f"\nЗапуск: {body_aim_info[0] / 1000:.1f} км/с (круговая {body_aim_info[1] / 1000:.1f} км/с, 2-я космическая {body_aim_info[2] / 1000:.1f} км/с)"
+        if body_merge_info is not None:
+            body_str += f"\n{body_merge_info}"
         status_str = "ПАУЗА" if paused else "ОТСТАЁМ" if sim.lagging else "OK"
         status_color = color.gray if paused else color.yellow if sim.lagging else color.white
         
