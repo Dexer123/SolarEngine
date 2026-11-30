@@ -1,5 +1,6 @@
 from datetime import timedelta
 from ursina import Text, Vec2, window, color
+from solarengine.data.bodies import NAMES_RU
 from solarengine.physics import constants as c
 
 # ---------- чистые функции (без Ursina, проверяются print'ом) ----------
@@ -39,6 +40,10 @@ class Hud:
         self.update_interval = 0.1  # seconds
         self.timer = 0.0
         self.prev_sim_time = None
+        
+    def reset(self):
+        self.prev_sim_time = None
+        self.smooth_rate = 0.0
 
     def update(self, sim, time_rate, paused, steps, real_dt, body_info):
         if real_dt == 0:
@@ -80,7 +85,12 @@ class Hud:
 
         body_str = f"{body_name_prefix}{body_name}\nРасстояние до поверхности: {dist_text}\nДиаметр на экране: {disk_text}\nКлип-плоскость: near={format_distance(body_near)}, far={format_distance(body_far)}\nПредустановка: {body_preset}, Скорость: {format_distance(body_preset_speed)}/с"
         if body_aim_info is not None:
-            body_str += f"\nЗапуск: {body_aim_info[0] / 1000:.1f} км/с (круговая {body_aim_info[1] / 1000:.1f} км/с, 2-я космическая {body_aim_info[2] / 1000:.1f} км/с)"
+            body_str += f"\nЗапуск: {body_aim_info["v"] / 1000:.1f} км/с (круговая {body_aim_info["v_c"] / 1000:.1f} км/с, 2-я космическая {body_aim_info["v_esc"] / 1000:.1f} км/с)"
+            
+            if body_aim_info["hill_shown"]:
+                primary = NAMES_RU.get(sim.names[body_aim_info["primary"]], sim.names[body_aim_info["primary"]])
+                zone_text = {"inside": "устойчиво", "edge": "на краю", "outside": f"вне сферы - утащит {primary}"}.get(body_aim_info["zone"], "неизвестно")
+                body_str += f"\nСфера Хилла · {NAMES_RU.get(body_name, body_name)} (Главное тело: {primary}): {format_distance(body_aim_info["r_H"])}, точка {body_aim_info["r_over_rH"]:.2f} сферы Хилла - {zone_text}"
         if body_merge_info is not None:
             body_str += f"\n{body_merge_info}"
         status_str = "ПАУЗА" if paused else "ОТСТАЁМ" if sim.lagging else "OK"

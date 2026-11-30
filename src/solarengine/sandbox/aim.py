@@ -1,6 +1,10 @@
 import numpy as np
-from ursina import Vec3, camera, mouse, held_keys, window, Entity, Mesh
+from ursina import Vec3, camera, color, mouse, held_keys, window, Entity, Mesh
+from ursina.models.procedural.circle import Circle
+from solarengine.sandbox.hill import hill_radius, hill_zone, INSIDE, EDGE, OUTSIDE
 from solarengine.render.bodies import to_ursina, ursina_to_phys
+
+ZONE_COLOR = {INSIDE: color.green, EDGE: color.yellow, OUTSIDE: color.red}
 
 class Aim:
     """Прицеливание в виде сверху: нажал -> тянешь -> отпустил."""
@@ -10,6 +14,12 @@ class Aim:
         self.screen0 = None     # та же точка на экране (mouse.position при нажатии)
         self.was_paused = None
         self.arrow = None       # Entity с линией в camera.ui
+        
+        self.r_H = None
+        self.primary = None
+        self.zone = None
+        self.hill = None        # круг r_H
+        self.hill_half = None   # круг 0.5*r_H (граница устойчивости)
 
     def _k(self):
         """Возвращает коэффициент k для перевода смещения мыши в delta (оси физики, м) на плоскости z = draw[center][2]."""
@@ -25,7 +35,14 @@ class Aim:
         t = (z_plane - cam.pos[2]) / d[2]
         return cam.pos + t * d
 
-    def start(self, cam, draw, center):
+    def _screen(self, cam, P):
+        """Точка физики P (м) -> координаты UI (вид строго сверху).
+        Та же формула, что для стрелки, только от камеры, а не от screen0."""
+        delta = P - cam.pos
+        H = cam.pos[2] - P[2]
+        return Vec3(delta[0], delta[1], 0) / (H * self._k())
+
+    def start(self, cam, draw, center, mass):
         self.p0 = self.pick_plane(cam, draw[center][2])
         self.screen0 = mouse.position
         self.active = True
@@ -33,6 +50,20 @@ class Aim:
         if self.arrow is None:
             self.arrow = Entity(parent=camera.ui, model=Mesh(vertices=[(0, 0, 0), (0, 0, 0)], mode='line', thickness=3))
         self.arrow.enabled = True
+
+        self.r_H, self.primary = hill_radius(draw, mass, center)
+        if self.r_H is not None:
+            if self.hill is None:
+                self.hill = Entity(parent=camera.ui, model=Circle(64, mode='line', thickness=2))
+            if self.hill_half is None:
+                self.hill_half = Entity(parent=camera.ui, model=Circle(64, mode='line', thickness=2))
+                
+            self.zone = hill_zone(np.linalg.norm(self.p0 - draw[center]), self.r_H)
+            self.hill.color = ZONE_COLOR[self.zone]
+            self.hill_half.color = ZONE_COLOR[self.zone]
+            self.hill_half.alpha = 0.5
+        else:
+            self.zone = None
         
     def update(self, cam, draw, center, gm, r_min):
         self.p1 = self.pick_plane(cam, draw[center][2])
@@ -48,15 +79,31 @@ class Aim:
             end = self.screen0 + Vec3(delta[0], delta[1], 0) / (H * self._k())
             self.arrow.model.vertices = [self.screen0, end]
             self.arrow.model.generate()
-
-        return np.linalg.norm(delta) * omega, np.sqrt(gm/r), np.sqrt(2*gm/r) 
             
-    def finish(self, cam, draw, center, gm, r_min) -> tuple[np.ndarray, np.ndarray]:
+        if self.r_H is not None:
+            pos_ui = self._screen(cam, draw[center])
+            R_ui = self.r_H / ((cam.pos[2] - draw[center][2]) * self._k())
+            self.hill.position = pos_ui
+            self.hill.scale = 2 * R_ui
+            self.hill_half.position = pos_ui
+            self.hill_half.scale = R_ui
+            self.hill.enabled = self.hill_half.enabled = held_keys['control'] 
+            self.arrow.color = ZONE_COLOR[self.zone] if held_keys['control'] else color.white
+            
+        return {"v": np.linalg.norm(delta) * omega, "v_c": np.sqrt(gm/r), "v_esc": np.sqrt(2*gm/r), 
+                "r_H": self.r_H, "zone": self.zone, "primary": self.primary, "r_over_rH": r/self.r_H if self.r_H is not None else None,
+                "hill_shown": held_keys['control'] and self.r_H is not None}
+    
+    def finish(self, draw, center) -> tuple[np.ndarray, np.ndarray]:
         p_rel = self.p0 - draw[center]
         v_rel = self.v_rel
         self.active = False
         if self.arrow is not None:
             self.arrow.enabled = False
+        if self.hill is not None:
+            self.hill.enabled = False
+        if self.hill_half is not None:
+            self.hill_half.enabled = False
         return p_rel, v_rel
         
     def cancel(self):       # ПКМ
@@ -65,6 +112,10 @@ class Aim:
         self.screen0 = None
         if self.arrow is not None:
             self.arrow.enabled = False
+        if self.hill is not None:
+            self.hill.enabled = False
+        if self.hill_half is not None:
+            self.hill_half.enabled = False
             
     def _snap(self, delta, p_rel, r):
         """Ctrl - круговая, Shift - по касательной, иначе как есть. Возвращает новый delta."""
@@ -80,3 +131,4 @@ class Aim:
             return np.dot(delta, t_hat) * t_hat
         else:
             return delta
+        

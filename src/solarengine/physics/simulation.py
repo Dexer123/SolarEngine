@@ -2,8 +2,13 @@ import numpy as np
 from time import perf_counter
 
 from solarengine.physics.collisions import first_contacts
+import solarengine.physics.constants as c
 from .gravity import accelerations
 from .integrators import verlet_step
+
+ETA = 0.05      # подшаг ~ ETA * tau: на характерное время ~20 подшагов
+N_MAX = 500     # потолок подшагов на шаг (иначе один шаг может "повесить" кадр)
+
 
 class Simulation:
     def __init__(self, names, pos, vel, mass, radius, dt):
@@ -21,25 +26,59 @@ class Simulation:
         self.accumulator = 0.0
         self.pos_prev = pos.copy()
         self.h_last = dt
+        self.n_last = 1                 
+        self.path = None                
         self.lagging = False  # True, если не успеваем за реальным временем (требуется ускорение)
         self.contacts = []  # список контактов, найденных на последнем шаге
 
+    @staticmethod
+    def _merge_rows(a, i, j, m_i, m_j, surv, rem):
+        """a - массив, где тела идут по ПРЕДПОСЛЕДНЕЙ оси: (N, 3) или (K, N, 3).
+        Строка surv := центр масс строк i и j (с весами m_i, m_j); строка rem удаляется.
+        Возвращает НОВЫЙ массив."""
+        a[:, surv, :] = (m_i * a[:, i, :] + m_j * a[:, j, :]) / (m_i + m_j)
+        return np.delete(a, rem, axis=-2)
+                
+        
     def step(self, dt):
         """Ровно один шаг физики."""
         self.pos_prev = self.pos.copy()
         self.h_last = dt
-        self.pos, self.vel, self.acc = verlet_step(self.pos, self.vel, self.acc, self.mass, dt)
-        if self.check_collisions:
-            self.contacts = first_contacts(self.pos_prev, self.pos, self.radius)
-            while self.contacts:
-                i, j, s = self.contacts[0]
-                name_i, name_j = self.names[i], self.names[j]
-                surv, rem = self.merge(i, j)
-
-                self.merges.append((name_i if surv == i else name_j, name_j if rem == j else name_i, s))
-                self.contacts = first_contacts(self.pos_prev, self.pos, self.radius)
+        n = self.substeps(dt) if self.check_collisions else 1
+        h = dt / n
+        self.n_last = n
+        self.path = np.zeros((n + 1,) + self.pos.shape)
+        self.path[0] = self.pos.copy()
+        for k in range(n):
+            self.pos, self.vel, self.acc = verlet_step(self.pos, self.vel, self.acc, self.mass, h)
+            if self.check_collisions:
+                self.contacts = first_contacts(self.path[k], self.pos, self.radius)
+                while self.contacts:
+                    i, j, s = self.contacts[0]
+                    name_i, name_j = self.names[i], self.names[j]
+                    m_i, m_j = self.mass[i], self.mass[j]
+                    surv, rem = self.merge(i, j)
+                    
+                    self.path = self._merge_rows(self.path, i, j, m_i, m_j, surv, rem)
+                    self.merges.append((name_i if surv == i else name_j, name_j if rem == j else name_i, (k + s) / n))
+                    self.contacts = first_contacts(self.path[k], self.pos, self.radius)
+            self.path[k + 1] = self.pos
         self.t_prev = self.t
         self.t += dt
+        
+    def substeps(self, dt) -> int:
+        """Число подшагов на шаг dt (>= 1) по самой "быстрой" паре в начале шага."""
+        i, j = np.triu_indices(len(self.mass), k=1)
+        r = self.pos[j] - self.pos[i]
+        v = self.vel[j] - self.vel[i]
+        d = np.linalg.norm(r, axis=1)
+        w = np.linalg.norm(v, axis=1)
+        tau_cross = np.divide(d, w, out=np.full_like(d, np.inf), where=w > 0)
+        GM = c.G * (self.mass[i] + self.mass[j])
+        tau_ff = np.sqrt(d**3 / GM)
+        tau = np.minimum(tau_cross, tau_ff).min()
+        n = int(min(np.ceil(np.abs(dt) / (ETA * tau)), N_MAX))
+        return max(1, min(n, N_MAX))
 
     def advance(self, real_dt, time_rate, budget=0.008):
         """Продвинуть время на real_dt*time_rate сим. секунд через аккумулятор.
@@ -65,15 +104,22 @@ class Simulation:
         return self.t_prev + self.accumulator
             
     def draw_positions(self):
-        """Позиции для отрисовки: между двумя последними шагами."""
         alpha = self.accumulator / self.h_last if self.h_last != 0 else 0
-        return self.pos_prev + alpha * (self.pos - self.pos_prev)
+        if self.path is None:
+            return self.pos_prev + alpha * (self.pos - self.pos_prev)     # как было
+        n = len(self.path) - 1
+        x = alpha * n
+        k = min(int(x), n - 1)
+        f = x - k
+        return self.path[k] + f * (self.path[k + 1] - self.path[k])
+
 
     def add_body(self, name, p, v, m, r, p_prev):
         """Добавить тело, вернуть его индекс."""
         self.check_collisions = True
         assert name not in self.names
         self.names.append(name)
+        self.path = None
         self.pos = np.vstack([self.pos, p])
         self.vel = np.vstack([self.vel, v])
         self.pos_prev = np.vstack([self.pos_prev, p_prev])

@@ -73,7 +73,7 @@ def create_entities(names):
     entities["SaturnRing"] = saturn_ring
     return entities
 
-def nearest_body(names, pos, radii, cam_pos) -> tuple[int, float]:
+def nearest_body(pos, radii, cam_pos) -> tuple[int, float]:
     """Расстояние от камеры до поверхности ближайшего тела, м."""
     rel = pos - cam_pos
     dist = np.linalg.norm(rel, axis=1)

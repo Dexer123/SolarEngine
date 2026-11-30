@@ -51,12 +51,19 @@ def is_occluded(i, rel, radii) -> bool:
             return True
     return False
 
-def update_labels(labels, entities, names, rel_c, rel, radii):
-    for i, name in enumerate(names):
+def update_labels(labels, entities, names, rel_c, rel, radii, mass):
+    shown = []                                   # экранные позиции уже показанных подписей
+    for i in np.argsort(-mass):
         disk = expected_disk_px(radii[i], np.linalg.norm(rel[i]), camera.fov, window.size[0])
         small = disk is not None and disk < LABEL_MAX_PX
+        name = names[i]
         if np.dot(ursina_to_phys(camera.forward), rel_c[i]) > 0 and not is_occluded(i, rel, radii) and small:
-            labels[name].position = entities[name].screen_position + Vec2(0.02, 0.02)
+            pos = entities[name].screen_position
+            if any(np.linalg.norm(pos - s) < (25 / window.size[1]) for s in shown): # Порог 25 px
+                labels[name].enabled = False
+                continue
+            labels[name].position = pos + Vec2(0.02, 0.02)
             labels[name].enabled = True
+            shown.append(pos)
         else:
             labels[name].enabled = False

@@ -7,7 +7,7 @@ MIN_D = 1e3  # м, минимальное расстояние до поверх
 FREE, FLYING, ORBIT, TOP = "free", "flying", "orbit", "top"
 
 class FreeCamera:
-    def __init__(self, start_pos):
+    def __init__(self, start_pos=np.zeros(3)):
         self.pos = np.array(start_pos, dtype=np.float64)
         self.target = None
         self.offset = np.zeros(3)
@@ -23,9 +23,9 @@ class FreeCamera:
         self.last_target = None
         camera.position = (0, 0, 0)
 
-    def update(self, dt, draw, names, radius):
+    def update(self, dt, draw, radius):
         self.last_draw = draw
-        d_surface = nearest_body(names, draw, radius, self.pos)[1]
+        d_surface = nearest_body(draw, radius, self.pos)[1]
         if self.mode == FREE:
             self._rotate_by_mouse()
             self._update_free(dt, d_surface)
@@ -133,6 +133,30 @@ class FreeCamera:
         direction = direction / np.linalg.norm(direction) if np.linalg.norm(direction) > 0 else direction
         self.top_pan += direction * self.k * self.top_h * dt
         self.pos = draw[self.top_center] + self.top_pan + np.array([0, 0, self.top_h])
+        
+    # ---------- цели по именам (индексы съезжают при слиянии) ----------
+    def targets_by_name(self, names):
+        """Имена тел, на которые смотрит камера. Вызывать ДО шага физики."""
+        held = {}
+        for field in ("target", "top_center", "last_target"):
+            i = getattr(self, field)
+            held[field] = names[i] if i is not None else None
+        return held
+
+    def restore_targets(self, names, held, replaced):
+        """Найти индексы заново. replaced: [(выживший, поглощённый), ...] по порядку слияний."""
+        for field, name in held.items():
+            for surv, rem in replaced:
+                if name == rem:
+                    name = surv
+            setattr(self, field, names.index(name) if name is not None else None)
+
+    def keep_outside(self, radius):
+        """После слияния цель могла смениться или вырасти: не остаться внутри неё."""
+        self.radius = radius
+        dist = np.linalg.norm(self.offset)
+        if dist < radius:
+            self.offset *= 3 * radius / dist
 
     # ---------- команды ----------
     def fly_to(self, i, radius):
