@@ -10,6 +10,7 @@ from solarengine.physics import constants as c
 from solarengine.physics.simulation import Simulation
 from solarengine.render.bodies import create_entities, update_entities, update_rotation
 from solarengine.render.markers import create_labels, create_markers, update_labels, update_markers
+from solarengine.render.trails import Trails
 
 
 class World:
@@ -25,6 +26,7 @@ class World:
         self.entities = create_entities(names)
         self.markers = create_markers(names, [MARKER_COLORS[n] for n in names])
         self.labels = create_labels(names, [NAMES_RU[n] for n in names])
+        self.trails = Trails()
 
     def remove_visuals(self, name):
         for d in [self.entities, self.markers, self.labels]:
@@ -37,6 +39,7 @@ class World:
             for e in list(d.values()):
                 destroy(e)
             d.clear()
+        self.trails.destroy()
 
     def apply_merges(self):
         """Убрать визуал поглощённых тел. Возвращает [(выживший, поглощённый), ...]."""

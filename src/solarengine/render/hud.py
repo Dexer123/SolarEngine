@@ -63,11 +63,14 @@ class Hud:
             return
         self.timer = 0.0
         
+        modes = {"free": "свободный полёт", "orbit": "орбита", "flying": "перелёт", "top": "вид сверху", "morph": "переход"}
+        
         date_str = format_date(self.start_datetime, sim.draw_time())
         jd_str = f"JD: {self.jd0 + sim.draw_time() / 86400:.5f}"
         rate_str = format_rate(time_rate)
         real_rate_str = format_rate(self.smooth_rate)
         steps_str = f"Steps: {steps}"
+        mode_str = f"Режим: {modes.get(body_info.get('mode'), 'неизвестно')}"
         
         body_name_prefix = "Цель: " if body_info.get('following') else "Ближайшее: "
         body_name = body_info.get('name', 'Неизвестно')
@@ -78,7 +81,7 @@ class Hud:
         body_preset = body_info.get('preset')
         body_preset_speed = body_info.get('preset_speed')
         body_aim_info = body_info.get('aim')
-        body_merge_info = body_info.get('merge')
+        body_message = body_info.get('message')
 
         dist_text = format_distance(body_dist) if body_dist > 0 else 'камера внутри'
         disk_text = f"{body_disk:.1f}px" if isinstance(body_disk, (int, float)) else 'н/д'
@@ -91,8 +94,8 @@ class Hud:
                 primary = NAMES_RU.get(sim.names[body_aim_info["primary"]], sim.names[body_aim_info["primary"]])
                 zone_text = {"inside": "устойчиво", "edge": "на краю", "outside": f"вне сферы - утащит {primary}"}.get(body_aim_info["zone"], "неизвестно")
                 body_str += f"\nСфера Хилла · {NAMES_RU.get(body_name, body_name)} (Главное тело: {primary}): {format_distance(body_aim_info["r_H"])}, точка {body_aim_info["r_over_rH"]:.2f} сферы Хилла - {zone_text}"
-        if body_merge_info is not None:
-            body_str += f"\n{body_merge_info}"
+        if body_message is not None:
+            body_str += f"\n{body_message}"
         status_str = "ПАУЗА" if paused else "ОТСТАЁМ" if sim.lagging else "OK"
         status_color = color.gray if paused else color.yellow if sim.lagging else color.white
         
@@ -102,6 +105,7 @@ class Hud:
             f"Заказанная скорость: {rate_str}",
             f"Реальная скорость: {real_rate_str}",
             steps_str,
+            mode_str,
             f"Статус: {status_str}",
             body_str
         ]

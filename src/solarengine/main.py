@@ -2,7 +2,7 @@ import numpy as np
 from panda3d.core import loadPrcFileData
 from ursina import Ursina, Texture, camera, window, time
 
-from solarengine.camera.free_camera import FLYING, FREE, TOP, FreeCamera
+from solarengine.camera.free_camera import FLYING, FREE, ORBIT, TOP, MORPH, FreeCamera
 from solarengine.physics import constants as c
 from solarengine.render.bodies import expected_disk_px, ursina_to_phys
 from solarengine.render.hud import Hud
@@ -58,17 +58,26 @@ def step_physics():
         cam.keep_outside(sim.radius[cam.target])
 
     for surv, rem in replaced:
-        ui.merge_info = f"Слияние: {rem} + {surv}"
-        ui.merge_time = time.time()
-    if time.time() - ui.merge_time >= 3:
-        ui.merge_info = None
+        ui.message = f"Слияние: {rem} + {surv}"
+        ui.message_time = time.time()
+    if time.time() - ui.message_time >= 3:
+        ui.message = None
     return steps
 
 def focus_body():
     """О каком теле речь: центр вида сверху / цель камеры / ближайшее."""
-    if cam.mode == TOP:  return cam.top_center
+    if cam.mode in (TOP, MORPH):  return cam.top_center
     if cam.mode != FREE: return cam.target
     return view.nearest
+
+def trail_center():
+    """Индекс тела-отсчёта для следов или None."""
+    if ui.trail_mode == 0:
+        return None
+    elif ui.trail_mode == 1:
+        return world.sim.names.index("Sun")
+    elif ui.trail_mode == 2:
+        return cam.top_center if cam.mode in (TOP, MORPH) else cam.target if cam.target is not None else world.sim.names.index("Sun")
 
 def update_aim(draw):
     """Стрелка и числа прицеливания; None, если не целимся."""
@@ -84,6 +93,7 @@ def hud_info(draw, aim_info):
     dist_center = np.linalg.norm(draw[i] - cam.pos)
     return {
         "name": sim.names[i],
+        "mode": cam.mode,
         "following": cam.mode != FREE,
         "dist_surface": dist_center - sim.radius[i],
         "disk_px": expected_disk_px(sim.radius[i], dist_center, camera.fov, window.size[0]),
@@ -92,7 +102,7 @@ def hud_info(draw, aim_info):
         "preset": ui.preset.name,
         "preset_speed": ui.preset_speed,
         "aim": aim_info,
-        "merge": ui.merge_info,
+        "message": ui.message,
     }
 
 def update():
@@ -111,6 +121,11 @@ def update():
     update_sky(sky, view.far / view.unit)
     stars.update(view, draw - cam.pos, sim.radius)
     world.update_visuals(draw, cam.pos, view)
+    trails = world.trails
+    trails.sync(sim.names, world.markers)
+    if not ui.paused:
+        trails.record(time.dt, draw)
+    trails.draw(draw, cam.pos, view, trail_center())
 
     aim_info = update_aim(draw)
     hud.update(sim, ui.time_rate, ui.paused, steps, time.dt, hud_info(draw, aim_info))
@@ -155,6 +170,7 @@ def toggle_top_view():
     elif cam.mode != FLYING:
         i = focus_body()
         cam.enter_top(i, sim.draw_positions(), sim.radius[i])
+    
 
 def select_body(i):
     """Цифры: в 3D перелёт, сверху новый центр вида."""
@@ -163,10 +179,7 @@ def select_body(i):
         return
     radius = sim.radius[i]
     if cam.mode == TOP:
-        cam.top_center = i
-        cam.top_radius = radius
-        cam.top_pan = np.zeros(3)
-        cam.top_h = max(cam.top_h, 2 * radius)
+        cam.top_select(i, radius)
     else:
         cam.fly_to(i, radius)
 
@@ -185,7 +198,9 @@ def camera_keys(key):
     elif key == "f":           cam.release()
     elif key == "tab":         toggle_top_view()
     elif key == "b":           stars.toggle()
+    elif key == "t":           ui.trail_mode = (ui.trail_mode + 1) % 3
     elif key.isdigit():        select_body(int(key))
+    elif key == "x":           cam.fly_to(view.nearest, world.sim.radius[view.nearest])
 
 def sandbox_keys(key):
     if key == "left mouse down" and cam.mode == TOP: start_aim()
@@ -193,7 +208,32 @@ def sandbox_keys(key):
     elif key == "[": ui.preset_speed /= 2
     elif key == "]": ui.preset_speed *= 2
     elif key == "v": ui.preset_n += 1
+    elif key == "p": 
+        i = focus_body()
+        name = world.sim.names[i]
+        if name != "Sun":
+            body_pos = world.sim.draw_positions()[i]
+            sun_pos = world.sim.draw_positions()[world.sim.names.index("Sun")]
+            held = cam.targets_by_name(world.sim.names)
+            world.sim.remove_body(i)
+            world.remove_visuals(name)
+            cam.forget(name, world.sim.names, held)
+            if cam.mode in (ORBIT, FLYING):
+                cam.target = None
+                cam.release()
+            elif cam.mode in (TOP, MORPH):
+                cam.last_pos_rel += body_pos - sun_pos
+                cam.top_pan += body_pos - sun_pos
+                cam.top_radius = world.sim.radius[world.sim.names.index("Sun")]
+                cam.last_center = world.sim.names.index("Sun")
+                cam.top_center = world.sim.names.index("Sun")
+                if cam.last_target is None and cam.last_mode in (ORBIT, FLYING):
+                    cam.last_mode = FREE
+        else:
+            ui.message = "Нельзя удалить Солнце!"
+            ui.message_time = time.time()
 
+                    
 def aim_keys(key):
     """Пока целимся, работают только эти клавиши."""
     if key == "left mouse up":      finish_aim()
@@ -206,15 +246,15 @@ def aim_keys(key):
 def debug_keys(key):
     """Временные клавиши для тестов."""
     sim = world.sim
-    if key == "x":   cam.fly_to(view.nearest, sim.radius[view.nearest])
-    elif key == "c": select_body(sim.names.index("Moon"))
-    elif key == "n": sim.radius[sim.names.index("Saturn")] *= 2
+    if key == "c":   select_body(sim.names.index("Moon"))
 
 def input(key):
     if key == "l":
         reset()
     elif aim.active:
         aim_keys(key)
+    elif cam.mode == MORPH:
+        time_keys(key)      # во время перехода - только время
     else:
         time_keys(key)
         camera_keys(key)

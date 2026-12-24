@@ -4,10 +4,20 @@ from time import perf_counter
 from solarengine.physics.collisions import first_contacts
 import solarengine.physics.constants as c
 from .gravity import accelerations
-from .integrators import verlet_step
 
 ETA = 0.05      # подшаг ~ ETA * tau: на характерное время ~20 подшагов
 N_MAX = 500     # потолок подшагов на шаг (иначе один шаг может "повесить" кадр)
+STEP = "verlet"  # "verlet", "euler" или "rk4"
+
+if STEP == "euler":
+    from .integrators import euler_step
+    physics_step = euler_step
+elif STEP == "rk4":
+    from .integrators import rk4_step
+    physics_step = rk4_step
+else:
+    from .integrators import verlet_step
+    physics_step = verlet_step
 
 
 class Simulation:
@@ -39,6 +49,20 @@ class Simulation:
         a[:, surv, :] = (m_i * a[:, i, :] + m_j * a[:, j, :]) / (m_i + m_j)
         return np.delete(a, rem, axis=-2)
                 
+    def remove_body(self, k):
+        """Удалить тело с индексом k."""
+        if k < 0 or k >= len(self.names):
+            raise ValueError(f"remove_body: индекс {k} вне диапазона [0, {len(self.names)})")
+        if self.names[k] == "Sun":
+            raise ValueError("remove_body: нельзя удалять Солнце")
+        self.names.pop(k)
+        self.path = np.delete(self.path, k, axis=1) if self.path is not None else None
+        self.pos = np.delete(self.pos, k, axis=0)
+        self.vel = np.delete(self.vel, k, axis=0)
+        self.pos_prev = np.delete(self.pos_prev, k, axis=0)
+        self.mass = np.delete(self.mass, k)
+        self.radius = np.delete(self.radius, k)
+        self.acc = accelerations(self.pos, self.mass)
         
     def step(self, dt):
         """Ровно один шаг физики."""
@@ -50,7 +74,7 @@ class Simulation:
         self.path = np.zeros((n + 1,) + self.pos.shape)
         self.path[0] = self.pos.copy()
         for k in range(n):
-            self.pos, self.vel, self.acc = verlet_step(self.pos, self.vel, self.acc, self.mass, h)
+            self.pos, self.vel, self.acc = physics_step(self.pos, self.vel, self.acc, self.mass, h)
             if self.check_collisions:
                 self.contacts = first_contacts(self.path[k], self.pos, self.radius)
                 while self.contacts:
