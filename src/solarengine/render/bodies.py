@@ -52,6 +52,7 @@ def create_entity(name, radius, texture, emissive=False):
     if not emissive:
         entity.shader = sun_lit_shader
         entity.set_shader_input('ambient', 0.03)
+        entity.set_shader_input('sun_dir', Vec3(1, 0, 0))   # временное значение до первого update
     if emissive:
         entity.set_shader_input('emissive', 1.0)
     return entity
