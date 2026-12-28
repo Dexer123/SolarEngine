@@ -38,6 +38,10 @@ def reset():
 # ---------- запуск (один раз) ----------
 loadPrcFileData('', 'view-frustum-cull 0')
 app = Ursina()
+window.fps_counter.enabled = False
+window.entity_counter.enabled = False
+window.collider_counter.enabled = False
+window.exit_button.visible = False
 Texture.default_filtering = 'mipmap'
 sky = create_sky()
 new_world()
@@ -187,6 +191,7 @@ def select_body(i):
 # ---------- клавиши ----------
 def time_keys(key):
     if key == "space": ui.paused = not ui.paused
+    elif key == "h":   hud.text.enabled = not hud.text.enabled
     elif key == "+":   ui.time_rate *= 2
     elif key == "-":   ui.time_rate /= 2
     elif key == "r":   ui.time_rate = -ui.time_rate
